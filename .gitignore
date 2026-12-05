@@ -1,8 +1,13 @@
-backend/.venv/
-backend/uploads/
+# Rutas relativas a esta carpeta (raíz del repositorio del backend)
+.venv/
+uploads/
+demo_uploads/
 __pycache__/
 *.pyc
 .pytest_cache/
 
+# Variables locales (copiar desde .env.example) y bases SQLite de prueba
 .env
+.env.*
+!.env.example
 *.db
