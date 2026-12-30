@@ -1,0 +1,98 @@
+# Backend: MySQL, Redis, API y worker de tareas.
+# Uso (desde esta carpeta):  docker compose up -d --build
+# Lee las variables de backend/.env (ver la sección "Docker" de .env.example).
+# Levántelo antes que el frontend: crea la red "gyv-red" por la que el frontend llega a la API.
+name: gyv-backend
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-gyv}
+      MYSQL_USER: ${MYSQL_USER:-gyv}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Defina MYSQL_PASSWORD en backend/.env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Defina MYSQL_ROOT_PASSWORD en backend/.env}
+      TZ: America/Lima
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_unicode_ci", "--default-time-zone=-05:00"]
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # Mensajes en vivo entre los procesos de la API y el worker, caché y límites de intentos
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "no", "--save", "", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  api:
+    build: .
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER:-gyv}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE:-gyv}?charset=utf8mb4
+      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY en backend/.env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost"]}
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_DNI: ${ADMIN_DNI:?Defina ADMIN_DNI en backend/.env}
+      ADMIN_PIN: ${ADMIN_PIN:?Defina ADMIN_PIN en backend/.env}
+      UPLOAD_DIR: /app/uploads
+      REDIS_URL: redis://redis:6379/0
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      NUBEFACT_RUTA: ${NUBEFACT_RUTA:-}
+      NUBEFACT_TOKEN: ${NUBEFACT_TOKEN:-}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-30}
+      MAX_PETICIONES_SIMULTANEAS: ${MAX_PETICIONES_SIMULTANEAS:-30}
+      ESPERA_MAXIMA_COLA: ${ESPERA_MAXIMA_COLA:-30}
+    volumes:
+      - uploads:/app/uploads
+    # Solo en este equipo (127.0.0.1) para ver /api/docs o probar; el público entra por el frontend.
+    # Si el frontend corre en OTRO servidor, cambie API_BIND a 0.0.0.0 y proteja el puerto con el firewall.
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8000}:8000"
+    networks:
+      - default
+      - gyv-red
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Tareas diarias: vencimientos, remates al inventario y recordatorios de WhatsApp
+  worker:
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "app.tareas"]
+    environment:
+      ENVIRONMENT: production
+      REDIS_URL: redis://redis:6379/0
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER:-gyv}:${MYSQL_PASSWORD}@db:3306/${MYSQL_DATABASE:-gyv}?charset=utf8mb4
+      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY en backend/.env}
+      WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
+      WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+    depends_on:
+      - api
+
+networks:
+  # Red compartida con el frontend (docker-compose.yml de la carpeta frontend). MySQL y Redis no están en ella.
+  gyv-red:
+    name: gyv-red
+
+volumes:
+  # Nombres fijos: conservan los datos de una instalación hecha con el docker-compose.yml único anterior
+  mysql_data:
+    name: gyv_mysql_data
+  uploads:
+    name: gyv_uploads

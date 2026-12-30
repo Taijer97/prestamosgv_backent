@@ -5,3 +5,8 @@ __pycache__
 uploads
 *.db
 tests
+.env
+.env.*
+!.env.example
+docker-compose.yml
+demo_uploads
