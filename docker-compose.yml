@@ -49,8 +49,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
-      NUBEFACT_RUTA: ${NUBEFACT_RUTA:-}
-      NUBEFACT_TOKEN: ${NUBEFACT_TOKEN:-}
+      CLAVE_CIFRADO: ${CLAVE_CIFRADO:-}
       DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-30}
       MAX_PETICIONES_SIMULTANEAS: ${MAX_PETICIONES_SIMULTANEAS:-30}
@@ -70,7 +69,7 @@ services:
       redis:
         condition: service_healthy
 
-  # Tareas diarias: vencimientos, remates al inventario y recordatorios de WhatsApp
+  # Tareas diarias: vencimientos, remates al inventario, recordatorios de WhatsApp y bajas pendientes en SUNAT
   worker:
     build: .
     restart: unless-stopped
@@ -82,6 +81,7 @@ services:
       SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY en backend/.env}
       WHATSAPP_TOKEN: ${WHATSAPP_TOKEN:-}
       WHATSAPP_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:-}
+      CLAVE_CIFRADO: ${CLAVE_CIFRADO:-}
     depends_on:
       - api
 

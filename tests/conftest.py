@@ -6,6 +6,7 @@ os.environ["DATABASE_URL"] = "sqlite://"
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="gyv_uploads_")
 # Las pruebas no dependen del .env local: administrador y límites con valores fijos
 os.environ.update({"ADMIN_USERNAME": "admin", "ADMIN_DNI": "12345678", "ADMIN_PIN": "482915", "REDIS_URL": "",
+                   "DEV_DNI": "23456789", "DEV_PIN": "571938",
                    "MAX_PETICIONES_SIMULTANEAS": "30"})
 
 import pytest  # noqa: E402
@@ -68,3 +69,15 @@ def login(client, username=None, pin=None) -> dict:
 @pytest.fixture()
 def admin(client):
     return login(client)
+
+
+def login_dev(client) -> dict:
+    """Ingresa como el desarrollador que crea el seed (único rol con Desarrollador y Auditoría)."""
+    r = client.post(f"{API}/auth/login", json={"dni": settings.DEV_DNI, "pin": settings.DEV_PIN})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+@pytest.fixture()
+def dev(client):
+    return login_dev(client)

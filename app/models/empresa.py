@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -36,6 +36,8 @@ class Sucursal(TimestampMixin, Base):
     # Series de comprobantes electrónicos de este local (si están vacías se usan las de Configuración)
     serie_boleta: Mapped[str | None] = mapped_column(String(4))
     serie_factura: Mapped[str | None] = mapped_column(String(4))
+    # Código de establecimiento anexo registrado en SUNAT (0000 = domicilio fiscal)
+    codigo_sunat: Mapped[str] = mapped_column(String(4), default="0000", server_default="0000", nullable=False)
     # IGV: los locales en la Amazonía (Ley 27037) pueden vender exonerados del IGV
     exonerada_igv: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     leyenda_exoneracion: Mapped[str | None] = mapped_column(String(200))
@@ -52,3 +54,20 @@ class Parametro(TimestampMixin, Base):
     grupo: Mapped[str] = mapped_column(String(40), nullable=False)
     descripcion: Mapped[str] = mapped_column(String(200), nullable=False)
     opciones: Mapped[str | None] = mapped_column(String(200))  # valores permitidos, separados por coma
+
+
+class AjustesDesarrollo(TimestampMixin, Base):
+    """Ajustes del apartado Desarrollador (una sola fila, id = 1): apartados habilitados, marcadores y aviso global.
+
+    `apartados`: {clave: {"habilitado": bool, "marcador": NUEVO | DESARROLLO | BETA | MANTENIMIENTO | None}}.
+    Las claves las define el frontend (rutas del menú y apartados de Configuración); las que no figuran están
+    habilitadas y sin marcador.
+    """
+
+    __tablename__ = "ajustes_desarrollo"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    apartados: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    aviso_activo: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    aviso_texto: Mapped[str | None] = mapped_column(String(300))
+    aviso_nivel: Mapped[str] = mapped_column(String(10), default="info", nullable=False)  # info | alerta | peligro

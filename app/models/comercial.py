@@ -124,8 +124,11 @@ class Venta(TimestampMixin, Base):
     @property
     def comprobante(self):
         """El comprobante vigente o, si no hay, el último emitido."""
-        vigentes = [c for c in self.comprobantes if c.estado in ("PENDIENTE", "ACEPTADO")]
-        return (vigentes or self.comprobantes or [None])[-1]
+        from app.models.notificacion import ESTADOS_VIGENTES
+
+        propios = [c for c in self.comprobantes if c.tipo != "NOTA_CREDITO"]
+        vigentes = [c for c in propios if c.estado in ESTADOS_VIGENTES]
+        return (vigentes or propios or [None])[-1]
 
 
 class VentaDetalle(Base):
@@ -163,6 +166,8 @@ class Apartado(TimestampMixin, Base):
     devuelto: Mapped[Decimal] = mapped_column(DINERO, default=Decimal("0"), nullable=False)
     motivo_cancelacion: Mapped[str | None] = mapped_column(String(300))
     fecha_cierre: Mapped[datetime | None] = mapped_column(DateTime)
+    # GRAVADO | EXONERADO, elegido al apartar; sin valor (apartados antiguos) se usa el de la sede al completarlo
+    afectacion_igv: Mapped[str | None] = mapped_column(String(10))
 
     cliente: Mapped["Cliente"] = relationship(lazy="joined")  # noqa: F821
     usuario: Mapped["Usuario"] = relationship(lazy="joined")  # noqa: F821

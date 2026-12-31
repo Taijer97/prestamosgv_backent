@@ -8,22 +8,24 @@ from app.models import Permiso, Rol, Usuario
 from app.schemas.comun import Mensaje
 from app.schemas.seguridad import AccionCatalogo, ModuloCatalogo, RolIn, RolOut
 from app.services.auditoria import registrar
-from app.services.catalogo_permisos import MODULOS, NOMBRES_ACCION
+from app.services.catalogo_permisos import EXCLUSIVOS_DESARROLLADOR, MODULOS, MODULOS_DESARROLLADOR, NOMBRES_ACCION
 
 router = APIRouter(tags=["Roles y permisos"])
 
 
 def _salida(db: Session, rol: Rol) -> RolOut:
     total = db.scalar(select(func.count()).select_from(Usuario).where(Usuario.rol_id == rol.id)) or 0
+    # Los permisos exclusivos del Desarrollador no se listan: no son asignables desde Roles
     if rol.es_sistema:
-        ids = list(db.scalars(select(Permiso.id)))
+        ids = list(db.scalars(select(Permiso.id).where(Permiso.codigo.not_in(EXCLUSIVOS_DESARROLLADOR))))
     else:
-        ids = [p.id for p in rol.permisos]
+        ids = [p.id for p in rol.permisos if p.codigo not in EXCLUSIVOS_DESARROLLADOR]
     return RolOut(
         id=rol.id,
         nombre=rol.nombre,
         descripcion=rol.descripcion,
         es_sistema=rol.es_sistema,
+        es_desarrollador=rol.es_desarrollador,
         activo=rol.activo,
         permiso_ids=sorted(ids),
         total_usuarios=total,
@@ -41,6 +43,8 @@ def _permisos(db: Session, ids: list[int]) -> list[Permiso]:
     permisos = list(db.scalars(select(Permiso).where(Permiso.id.in_(set(ids))))) if ids else []
     if len(permisos) != len(set(ids)):
         raise HTTPException(400, "Uno o más permisos no existen")
+    if any(p.codigo in EXCLUSIVOS_DESARROLLADOR for p in permisos):
+        raise HTTPException(400, "Los permisos de Desarrollador y Auditoría son exclusivos del rol Desarrollador")
     return permisos
 
 
@@ -57,6 +61,8 @@ def catalogo(db: Session = Depends(get_db), _: Usuario = Depends(requiere("roles
     por_codigo = {p.codigo: p for p in db.scalars(select(Permiso))}
     resultado = []
     for modulo, (nombre, acciones) in MODULOS.items():
+        if modulo in MODULOS_DESARROLLADOR:
+            continue
         items = [
             AccionCatalogo(id=p.id, codigo=p.codigo, accion=a, nombre=NOMBRES_ACCION.get(a, a))
             for a in acciones
@@ -106,7 +112,7 @@ def actualizar(
 ):
     rol = _obtener(db, rol_id)
     if rol.es_sistema:
-        raise HTTPException(400, "El rol Administrador no se puede modificar")
+        raise HTTPException(400, f"El rol {rol.nombre} es del sistema y no se puede modificar")
     nombre = datos.nombre.strip()
     _nombre_libre(db, nombre, rol.id)
     antes = {"nombre": rol.nombre, "activo": rol.activo, "permisos": sorted(p.codigo for p in rol.permisos)}
@@ -130,7 +136,7 @@ def eliminar(
 ):
     rol = _obtener(db, rol_id)
     if rol.es_sistema:
-        raise HTTPException(400, "El rol Administrador no se puede eliminar")
+        raise HTTPException(400, f"El rol {rol.nombre} es del sistema y no se puede eliminar")
     if db.scalar(select(func.count()).select_from(Usuario).where(Usuario.rol_id == rol.id)):
         raise HTTPException(409, "El rol tiene usuarios asignados. Reasígnelos o desactive el rol.")
     registrar(db, request=request, usuario=actual, accion="ELIMINAR", entidad="roles", entidad_id=rol.id,

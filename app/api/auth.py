@@ -31,7 +31,9 @@ def sesion(db: Session, u: Usuario) -> UsuarioSesion:
         sedes=[_sede(s) for s in sedes_disponibles(db, u)],
         todas_las_sedes=u.puede_todas_las_sedes(),
         es_admin=u.es_admin,
+        es_desarrollador=u.es_desarrollador,
         debe_cambiar_password=u.debe_cambiar_password,
+        tutorial_pendiente=u.tutorial_visto_en is None,
         permisos=sorted(u.codigos_permiso()),
     )
 
@@ -66,6 +68,15 @@ def login(datos: LoginIn, request: Request, db: Session = Depends(get_db)):
 
 @router.get("/me", response_model=UsuarioSesion)
 def me(db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
+    return sesion(db, usuario)
+
+
+@router.post("/tutorial", response_model=UsuarioSesion)
+def tutorial_visto(db: Session = Depends(get_db), usuario: Usuario = Depends(usuario_actual)):
+    """Marca el tutorial de bienvenida como visto (terminado o saltado): no se vuelve a abrir solo."""
+    if usuario.tutorial_visto_en is None:
+        usuario.tutorial_visto_en = ahora()
+        db.commit()
     return sesion(db, usuario)
 
 

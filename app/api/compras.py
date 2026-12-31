@@ -140,3 +140,13 @@ def constancia(compra_id: int, db: Session = Depends(get_db), actual: Usuario = 
     exigir_misma_sede(db, actual, c.sucursal_id, "Esta compra")
     return Response(pdf.constancia_compra(db, c), media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="{c.codigo}.pdf"'})
+
+
+@router.get("/{compra_id}/declaracion-jurada.pdf")
+def declaracion_jurada(compra_id: int, db: Session = Depends(get_db), actual: Usuario = Depends(requiere("compras.ver"))):
+    c = db.get(Compra, compra_id)
+    if c is None:
+        raise HTTPException(404, "Compra no encontrada")
+    exigir_misma_sede(db, actual, c.sucursal_id, "Esta compra")
+    return Response(pdf.declaracion_jurada_compra(db, c), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="declaracion-jurada-{c.codigo}.pdf"'})

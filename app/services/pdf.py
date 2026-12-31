@@ -889,3 +889,392 @@ def acta_entrega_voluntaria(db: Session, e: Empeno) -> bytes:
     ]
     doc.build(historia)
     return buffer.getvalue()
+
+
+def declaracion_jurada_origen(db: Session, e: Empeno) -> bytes:
+    """Declaración jurada de origen lícito de los bienes: el cliente la firma junto con el contrato de empeño."""
+    empresa = db.get(Empresa, 1)
+    c = e.cliente
+    est = _estilos()
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
+                            topMargin=14 * mm, bottomMargin=16 * mm,
+                            title=f"Declaración jurada {e.codigo}", author=empresa.nombre_comercial)
+
+    # Bienes con columnas en blanco para que el cliente indique a mano cómo los adquirió
+    filas = [["#", "Descripción del bien", "Serie / IMEI / Placa", "Forma de adquisición*", "¿Comprobante?"]]
+    for i, a in enumerate(e.articulos, 1):
+        nombre = " ".join(v for v in [a.descripcion, a.marca, a.modelo] if v)
+        filas.append([str(i), Paragraph(_x(nombre), est["pequeno"]),
+                      Paragraph(_x(texto_identificador(a.tipo_identificador, a.serie)) or "-", est["pequeno"]),
+                      "", "Sí  /  No"])
+    bienes = Table(filas, colWidths=[7 * mm, 62 * mm, 35 * mm, 44 * mm, 26 * mm], repeatRows=1)
+    bienes.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("BACKGROUND", (0, 0), (-1, 0), VERDE),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (-1, 1), (-1, -1), "CENTER"),
+        ("TOPPADDING", (0, 1), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 1), (-1, -1), 5),
+    ]))
+
+    direccion = ", ".join(v for v in [c.direccion, c.distrito, c.provincia] if v)
+    acreedor = _x(empresa.razon_social)
+    declaraciones = [
+        "<b>PRIMERO.</b> Que soy el único y legítimo propietario de los bienes descritos, o que cuento con la "
+        "autorización de su propietario para darlos en garantía.",
+        "<b>SEGUNDO.</b> Que los bienes han sido adquiridos de forma lícita (compra, regalo, herencia u otro título "
+        "legítimo) y que no provienen de robo, hurto, apropiación ilícita, contrabando ni de ninguna otra actividad "
+        "ilícita.",
+        "<b>TERCERO.</b> Que los bienes no están embargados, prendados, reportados como robados o perdidos, ni sujetos a "
+        "ningún proceso judicial, y que sobre ellos no existe deuda, gravamen ni reclamo de terceros.",
+        f"<b>CUARTO.</b> Que entrego estos bienes en garantía del contrato de empeño N.° <b>{_x(e.codigo)}</b> "
+        f"celebrado con {acreedor}, y autorizo que se verifique su procedencia ante las autoridades competentes.",
+        "<b>QUINTO.</b> Que, si se comprobara que los bienes tienen procedencia ilícita o que lo declarado es falso, "
+        f"asumo toda la responsabilidad civil y penal que corresponda, libero de toda responsabilidad a {acreedor}, me "
+        "obligo a pagar de inmediato la deuda del contrato y acepto que los bienes sean puestos a disposición de la "
+        "autoridad.",
+    ]
+
+    historia = [
+        _cabecera_a4(empresa, e.sucursal, "DECLARACIÓN JURADA", e.codigo, fecha(e.fecha, True),
+                     f"Atendido por: {e.usuario.nombre_completo}", est),
+        Spacer(1, 5 * mm),
+        Paragraph("DECLARACIÓN JURADA DE ORIGEN LÍCITO DE BIENES", est["titulo"]), Spacer(1, 4 * mm),
+        Paragraph(
+            f"Yo, <b>{_x(c.nombre_completo)}</b>, identificado(a) con {_x(c.tipo_documento)} "
+            f"N.° <b>{_x(c.numero_documento)}</b>"
+            + (f", con domicilio en {_x(direccion)}" if direccion else "")
+            + ", <b>DECLARO BAJO JURAMENTO</b> respecto de los siguientes bienes:", est["normal"]),
+        Spacer(1, 3 * mm), bienes,
+        Paragraph("<font size=7 color='grey'>* Ej.: compra en tienda, compra a particular, regalo, herencia. Complete "
+                  "a mano antes de firmar.</font>", est["pequeno"]),
+        Paragraph("Declaro", est["sub"]),
+    ]
+    historia += [Paragraph(t, est["normal"]) for t in declaraciones]
+    historia += [
+        Spacer(1, 2 * mm),
+        Paragraph("Formulo la presente declaración conforme al principio de presunción de veracidad, sabiendo que "
+                  "declarar falsamente puede constituir delito contra la fe pública y que adquirir u ocultar bienes de "
+                  "procedencia ilícita constituye delito de receptación, conforme al Código Penal.", est["normal"]),
+        Spacer(1, 3 * mm),
+        KeepTogether([
+            Paragraph(f"{_x(e.sucursal.nombre)}, {fecha(e.fecha)}.", est["normal"]), Spacer(1, 2 * mm),
+            _firma_declarante(c, est["normal"]),
+        ]),
+    ]
+    doc.build(historia)
+    return buffer.getvalue()
+
+
+def _firma_declarante(c, normal, rol: str = "EL DECLARANTE") -> Table:
+    """Firma del declarante con su recuadro de huella (solo firma el cliente)."""
+    huella = Paragraph("<para align=center><font size=6.5 color='grey'>Huella digital<br/>(índice derecho)</font></para>",
+                       normal)
+    t = Table(
+        [["", "", huella], [rol, "", ""], [c.nombre_completo, "", ""],
+         [f"{c.tipo_documento} {c.numero_documento}", "", ""]],
+        colWidths=[76 * mm, 72 * mm, 26 * mm], rowHeights=[18 * mm, None, None, None],
+    )
+    t.setStyle(TableStyle([
+        ("ALIGN", (0, 0), (0, -1), "CENTER"),
+        ("FONTSIZE", (0, 1), (0, -1), 8.5),
+        ("FONTNAME", (0, 1), (0, 1), "Helvetica-Bold"),
+        ("TOPPADDING", (0, 1), (0, -1), 1),
+        ("BOTTOMPADDING", (0, 1), (0, -1), 1),
+        ("LINEABOVE", (0, 1), (0, 1), 0.7, colors.black),
+        ("SPAN", (2, 0), (2, -1)),
+        ("BOX", (2, 0), (2, -1), 0.6, colors.grey),
+        ("VALIGN", (2, 0), (2, -1), "BOTTOM"),
+        ("BOTTOMPADDING", (2, 0), (2, -1), 3),
+    ]))
+    return t
+
+
+def declaracion_jurada_prestamo(db: Session, p) -> bytes:
+    """Declaración jurada de ingresos, origen de fondos y destino del préstamo: se firma junto con el contrato."""
+    empresa = db.get(Empresa, 1)
+    c = p.cliente
+    est = _estilos()
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
+                            topMargin=14 * mm, bottomMargin=16 * mm,
+                            title=f"Declaración jurada {p.codigo}", author=empresa.nombre_comercial)
+
+    no_declarado = "No declarado"
+    filas = [
+        ["Monto del préstamo", soles(p.monto), "N.° de cuotas", f"{p.numero_cuotas} ({FRECUENCIAS[p.frecuencia]}es)"],
+        ["Ingreso mensual", soles(p.ingreso_mensual) if p.ingreso_mensual else no_declarado,
+         "Gastos mensuales", soles(p.gastos_mensuales) if p.gastos_mensuales else no_declarado],
+        ["Destino del préstamo", Paragraph(_x(p.proposito) or "-", est["pequeno"]), "", ""],
+    ]
+    if p.tipo_garantia == "GARANTIA":
+        valor = f" (valor declarado {soles(p.valor_garantia)})" if p.valor_garantia else ""
+        filas.append(["Bien en garantía", Paragraph(_x(p.descripcion_garantia) + valor, est["pequeno"]), "", ""])
+    datos = Table(filas, colWidths=[38 * mm, 49 * mm, 38 * mm, 49 * mm])
+    estilo = [
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+        ("FONTNAME", (1, 0), (1, 1), "Helvetica-Bold"),
+        ("FONTNAME", (3, 0), (3, 1), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.grey),
+        ("BACKGROUND", (0, 0), (0, -1), colors.HexColor("#f4faf4")),
+        ("BACKGROUND", (2, 0), (2, 1), colors.HexColor("#f4faf4")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]
+    estilo += [("SPAN", (1, i), (3, i)) for i in range(2, len(filas))]
+    datos.setStyle(TableStyle(estilo))
+
+    acreedor = _x(empresa.razon_social)
+    destino = f"a <b>{_x(p.proposito)}</b>" if p.proposito else "a fines lícitos"
+    declaraciones = [
+        "<b>PRIMERO.</b> Que la información que he proporcionado para la evaluación de este préstamo, incluidos mis "
+        "ingresos, gastos, domicilio y datos de contacto, es verdadera y está completa.",
+        f"<b>SEGUNDO.</b> Que el dinero del préstamo N.° <b>{_x(p.codigo)}</b> otorgado por {acreedor} se destinará "
+        f"{destino} y no será utilizado en actividades ilícitas ni en favor de terceros que las realicen.",
+        "<b>TERCERO.</b> Que los fondos con los que pagaré las cuotas provienen de actividades lícitas y no están "
+        "relacionados con lavado de activos, financiamiento del terrorismo ni otros delitos.",
+    ]
+    numero = "CUARTO"
+    if p.tipo_garantia == "GARANTIA":
+        declaraciones.append(
+            "<b>CUARTO.</b> Que el bien ofrecido en garantía es de mi propiedad o cuento con la autorización de su "
+            "propietario, que fue adquirido de forma lícita y que no está embargado, prendado ni reportado como robado.")
+        numero = "QUINTO"
+    declaraciones.append(
+        f"<b>{numero}.</b> Que autorizo a {acreedor} a verificar la información declarada y que, si se comprobara que "
+        "es falsa, el acreedor podrá dar por vencidas todas las cuotas y exigir el pago inmediato de la deuda, sin "
+        "perjuicio de las acciones civiles y penales que correspondan.")
+
+    direccion = ", ".join(v for v in [c.direccion, c.distrito, c.provincia] if v)
+    historia = [
+        _cabecera_a4(empresa, p.sucursal, "DECLARACIÓN JURADA", p.codigo, fecha(p.fecha_desembolso),
+                     f"Atendido por: {p.usuario.nombre_completo}", est),
+        Spacer(1, 5 * mm),
+        Paragraph("DECLARACIÓN JURADA DE INGRESOS, ORIGEN DE FONDOS Y DESTINO DEL PRÉSTAMO", est["titulo"]),
+        Spacer(1, 4 * mm),
+        Paragraph(
+            f"Yo, <b>{_x(c.nombre_completo)}</b>, identificado(a) con {_x(c.tipo_documento)} "
+            f"N.° <b>{_x(c.numero_documento)}</b>"
+            + (f", con domicilio en {_x(direccion)}" if direccion else "")
+            + ", en mi calidad de cliente, <b>DECLARO BAJO JURAMENTO</b> lo siguiente, respecto del préstamo:",
+            est["normal"]),
+        Spacer(1, 3 * mm), datos,
+        Paragraph("Declaro", est["sub"]),
+    ]
+    historia += [Paragraph(t, est["normal"]) for t in declaraciones]
+    historia += [
+        Spacer(1, 2 * mm),
+        Paragraph("Formulo la presente declaración conforme al principio de presunción de veracidad, sabiendo que "
+                  "declarar falsamente puede constituir delito contra la fe pública conforme al Código Penal.",
+                  est["normal"]),
+        Spacer(1, 3 * mm),
+        KeepTogether([
+            Paragraph(f"{_x(p.sucursal.nombre)}, {fecha(p.fecha_desembolso)}.", est["normal"]), Spacer(1, 2 * mm),
+            _firma_declarante(c, est["normal"]),
+        ]),
+    ]
+    doc.build(historia)
+    return buffer.getvalue()
+
+
+def declaracion_jurada_compra(db: Session, c) -> bytes:
+    """Declaración jurada de origen lícito que firma quien nos vende sus artículos (compra a particulares)."""
+    from app.models import Sucursal
+
+    empresa = db.get(Empresa, 1)
+    sucursal = db.get(Sucursal, c.sucursal_id)
+    v = c.cliente
+    est = _estilos()
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm,
+                            topMargin=14 * mm, bottomMargin=16 * mm,
+                            title=f"Declaración jurada {c.codigo}", author=empresa.nombre_comercial)
+
+    filas = [["#", "Descripción del artículo", "Serie / IMEI / Placa", "Estado", "Forma de adquisición*", "Precio"]]
+    for i, a in enumerate(c.productos, 1):
+        nombre = " ".join(x for x in [a.descripcion, a.marca, a.modelo] if x)
+        filas.append([str(i), Paragraph(_x(nombre), est["pequeno"]),
+                      Paragraph(_x(texto_identificador(a.tipo_identificador, a.serie)) or "-", est["pequeno"]),
+                      a.estado_conservacion.capitalize(), "", soles(a.costo)])
+    filas.append(["", "", "", "", "Total", soles(c.total)])
+    bienes = Table(filas, colWidths=[7 * mm, 58 * mm, 33 * mm, 18 * mm, 36 * mm, 22 * mm], repeatRows=1)
+    bienes.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("BACKGROUND", (0, 0), (-1, 0), VERDE),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -2), 0.4, colors.grey),
+        ("ALIGN", (-1, 0), (-1, -1), "RIGHT"),
+        ("FONTNAME", (-2, -1), (-1, -1), "Helvetica-Bold"),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 1), (-1, -2), 5),
+        ("BOTTOMPADDING", (0, 1), (-1, -2), 5),
+    ]))
+
+    comprador = _x(empresa.razon_social)
+    direccion = ", ".join(x for x in [v.direccion, v.distrito, v.provincia] if x)
+    pago = _x(_metodo(db, c.metodo_pago)) + (f", op. {_x(c.referencia)}" if c.referencia else "")
+    declaraciones = [
+        "<b>PRIMERO.</b> Que soy el único y legítimo propietario de los artículos descritos y que tengo plena capacidad "
+        "para venderlos.",
+        "<b>SEGUNDO.</b> Que los artículos fueron adquiridos de forma lícita (compra, regalo, herencia u otro título "
+        "legítimo) y que no provienen de robo, hurto, apropiación ilícita, contrabando ni de ninguna otra actividad "
+        "ilícita.",
+        "<b>TERCERO.</b> Que los artículos no están embargados, prendados, reportados como robados o perdidos, ni sujetos "
+        "a proceso judicial, y que sobre ellos no existe deuda, gravamen ni reclamo de terceros.",
+        f"<b>CUARTO.</b> Que vendo y transfiero en forma definitiva la propiedad de los artículos a {comprador}, por el "
+        f"precio total de <b>{soles(c.total)}</b>, que declaro haber recibido a mi entera satisfacción ({pago}), según "
+        f"la compra N.° <b>{_x(c.codigo)}</b>.",
+        f"<b>QUINTO.</b> Que, si se comprobara que los artículos tienen procedencia ilícita o que lo declarado es falso, "
+        f"asumo toda la responsabilidad civil y penal que corresponda, libero de toda responsabilidad a {comprador}, me "
+        "obligo a devolver de inmediato el precio recibido y acepto que los artículos sean puestos a disposición de la "
+        "autoridad.",
+    ]
+
+    historia = [
+        _cabecera_a4(empresa, sucursal, "DECLARACIÓN JURADA", c.codigo, fecha(c.fecha, True),
+                     f"Atendido por: {c.usuario.nombre_completo}", est),
+        Spacer(1, 5 * mm),
+        Paragraph("DECLARACIÓN JURADA DE ORIGEN LÍCITO DE BIENES VENDIDOS", est["titulo"]), Spacer(1, 4 * mm),
+        Paragraph(
+            f"Yo, <b>{_x(v.nombre_completo)}</b>, identificado(a) con {_x(v.tipo_documento)} "
+            f"N.° <b>{_x(v.numero_documento)}</b>"
+            + (f", con domicilio en {_x(direccion)}" if direccion else "")
+            + ", en mi calidad de vendedor, <b>DECLARO BAJO JURAMENTO</b> respecto de los siguientes artículos:",
+            est["normal"]),
+        Spacer(1, 3 * mm), bienes,
+        Paragraph("<font size=7 color='grey'>* Ej.: compra en tienda, compra a particular, regalo, herencia. Complete "
+                  "a mano antes de firmar.</font>", est["pequeno"]),
+        Paragraph("Declaro", est["sub"]),
+    ]
+    historia += [Paragraph(t, est["normal"]) for t in declaraciones]
+    if c.estado == "ANULADA":
+        historia += [Spacer(1, 2 * mm), Paragraph(
+            f"<font color='#b91c1c'><b>COMPRA ANULADA.</b> {_x(c.motivo_anulacion)}</font>", est["normal"])]
+    historia += [
+        Spacer(1, 2 * mm),
+        Paragraph("Formulo la presente declaración conforme al principio de presunción de veracidad, sabiendo que "
+                  "declarar falsamente puede constituir delito contra la fe pública y que vender bienes de procedencia "
+                  "ilícita puede constituir delito de receptación, conforme al Código Penal.", est["normal"]),
+        Spacer(1, 3 * mm),
+        KeepTogether([
+            Paragraph(f"{_x(sucursal.nombre)}, {fecha(c.fecha)}.", est["normal"]), Spacer(1, 2 * mm),
+            _firma_declarante(v, est["normal"], "EL VENDEDOR"),
+        ]),
+    ]
+    doc.build(historia)
+    return buffer.getvalue()
+
+
+# ======================================================================= comprobante electrónico (A4)
+def _qr(texto: str, lado: float):
+    from reportlab.graphics.barcode.qr import QrCodeWidget
+    from reportlab.graphics.shapes import Drawing
+
+    widget = QrCodeWidget(texto, barLevel="Q")
+    x0, y0, x1, y1 = widget.getBounds()
+    dibujo = Drawing(lado, lado, transform=[lado / (x1 - x0), 0, 0, lado / (y1 - y0), 0, 0])
+    dibujo.add(widget)
+    return dibujo
+
+
+def comprobante_electronico(db: Session, comp) -> bytes:
+    """Representación impresa de la boleta, factura o nota de crédito electrónica."""
+    from app.models import Sucursal, Venta
+    from app.services import facturacion as fact
+    from app.services.sunat.letras import importe_en_letras
+
+    empresa = db.get(Empresa, 1)
+    sucursal = db.get(Sucursal, comp.sucursal_id)
+    venta = db.get(Venta, comp.venta_id)
+    est = _estilos()
+    titulo = fact.NOMBRE_TIPO[comp.tipo].upper()
+    buffer = BytesIO()
+    doc = SimpleDocTemplate(buffer, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=14 * mm,
+                            bottomMargin=16 * mm, title=f"{titulo} {comp.numero_completo}",
+                            author=empresa.nombre_comercial)
+
+    datos = "<br/>".join(v for v in [
+        f"<b>{_x(empresa.razon_social)}</b>",
+        _x(empresa.nombre_comercial) if empresa.nombre_comercial != empresa.razon_social else None,
+        _x(empresa.direccion),
+        f"Establecimiento: {_x(sucursal.nombre)}" + (f" - {_x(sucursal.direccion)}" if sucursal.direccion else ""),
+        f"Tel. {_x(empresa.telefono)}" if empresa.telefono else None,
+    ] if v)
+    caja = Paragraph(f"<para align=center><b>RUC {_x(empresa.ruc)}</b><br/><font size=10><b>{titulo}</b></font>"
+                     f"<br/><b><font size=12>{_x(comp.numero_completo)}</font></b></para>", est["normal"])
+    cabecera = Table([[Image(str(LOGO), width=40 * mm, height=27 * mm), Paragraph(datos, est["normal"]), caja]],
+                     colWidths=[44 * mm, 72 * mm, 58 * mm])
+    cabecera.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BOX", (2, 0), (2, 0), 1.2, VERDE),
+                                  ("TOPPADDING", (2, 0), (2, 0), 8), ("BOTTOMPADDING", (2, 0), (2, 0), 8)]))
+
+    filas_cliente = [
+        ["Fecha de emisión:", fecha(comp.fecha_emision), "Moneda:", "SOLES"],
+        ["Cliente:", Paragraph(_x(comp.cliente_nombre), est["pequeno"]),
+         f"{comp.cliente_tipo_documento if comp.cliente_tipo_documento != '-' else 'Doc.'}:",
+         comp.cliente_numero_documento],
+        ["Dirección:", Paragraph(_x(comp.cliente_direccion or "-"), est["pequeno"]), "", ""],
+    ]
+    if comp.tipo == "NOTA_CREDITO" and comp.referencia:
+        ref = comp.referencia
+        motivo = (comp.respuesta or {}).get("motivo") or ""
+        filas_cliente += [
+            ["Modifica a:", f"{fact.NOMBRE_TIPO[ref.tipo]} {ref.numero_completo}", "Emitido:",
+             fecha(ref.fecha_emision)],
+            ["Motivo:", Paragraph(_x(f"{comp.motivo_codigo} - {fact.MOTIVOS_NOTA.get(comp.motivo_codigo, '')}. "
+                                     f"{motivo}"), est["pequeno"]), "", ""],
+        ]
+    cliente = Table(filas_cliente, colWidths=[36 * mm, 86 * mm, 18 * mm, 34 * mm])
+    cliente.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5), ("FONTNAME", (0, 0), (0, -1), "Helvetica-Bold"),
+        ("FONTNAME", (2, 0), (2, -1), "Helvetica-Bold"), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("BOX", (0, 0), (-1, -1), 0.5, colors.grey), ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f4faf4")),
+    ]))
+
+    exonerada = comp.exonerada > 0
+    tasa = Decimal(_param(db, "igv_porcentaje", "18"))
+    izquierda = ParagraphStyle("izq", parent=est["pequeno"], alignment=0)
+    filas = [["Cant.", "Código", "Descripción", "Valor unit.", "Precio unit.", "Importe"]]
+    for ln in fact._lineas(venta, tasa):
+        filas.append(["1", Paragraph(_x(ln.codigo), izquierda), Paragraph(_x(ln.descripcion), izquierda),
+                      soles(ln.valor), soles(ln.total), soles(ln.total)])
+    items = Table(filas, colWidths=[11 * mm, 33 * mm, 64 * mm, 22 * mm, 22 * mm, 22 * mm], repeatRows=1)
+    items.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 8), ("BACKGROUND", (0, 0), (-1, 0), VERDE),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white), ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID", (0, 0), (-1, -1), 0.3, colors.grey), ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+
+    totales = Table([
+        ["Op. gravada", soles(comp.gravada)], ["Op. exonerada", soles(comp.exonerada)],
+        [f"IGV ({tasa:.0f} %)", soles(comp.igv)], ["IMPORTE TOTAL", soles(comp.total)],
+    ], colWidths=[34 * mm, 28 * mm])
+    totales.setStyle(TableStyle([
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5), ("ALIGN", (1, 0), (1, -1), "RIGHT"),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"), ("LINEABOVE", (0, -1), (-1, -1), 0.8, VERDE),
+    ]))
+    pie = Table([[
+        _qr(comp.cadena_qr, 30 * mm) if comp.cadena_qr else "",
+        Paragraph("<br/>".join(v for v in [
+            f"<b>SON: {importe_en_letras(comp.total)}</b>",
+            _x(igv_svc.leyenda(db, comp.sucursal_id)) if exonerada else None,
+            f"Resumen (hash): {_x(comp.codigo_hash)}" if comp.codigo_hash else None,
+            f"Estado en SUNAT: {comp.estado.lower()}" + (
+                f" - {_x(comp.motivo_anulacion)}" if comp.estado == "ANULADO" and comp.motivo_anulacion
+                else f" - {_x(comp.descripcion_sunat)}" if comp.descripcion_sunat else ""),
+            f"Representación impresa de la {fact.NOMBRE_TIPO[comp.tipo].lower()}. "
+            "Puede consultar su validez en www.sunat.gob.pe",
+        ] if v), izquierda),
+        totales,
+    ]], colWidths=[34 * mm, 78 * mm, 62 * mm])
+    pie.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+
+    historia = [cabecera, Spacer(1, 5 * mm), cliente, Spacer(1, 4 * mm), items, Spacer(1, 4 * mm), pie]
+    if comp.estado == "ANULADO":
+        historia.insert(1, Paragraph("*** COMPROBANTE ANULADO ***", est["titulo"]))
+    doc.build(historia)
+    return buffer.getvalue()

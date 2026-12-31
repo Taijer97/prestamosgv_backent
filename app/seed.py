@@ -45,7 +45,7 @@ PRODUCTOS_PRESTAMO = [
     ("Préstamo diario / semanal", "8", "FLAT", "0.5", 1, "100", "2000", 12, "SEMANAL", False),
 ]
 
-OPCIONES_PARAMETROS = {"whatsapp_modo": "ENLACE,API", "facturacion_proveedor": "NUBEFACT"}
+OPCIONES_PARAMETROS = {"whatsapp_modo": "ENLACE,API"}
 
 PLANTILLAS = [
     ("EMPENO_POR_VENCER", "Empeño por vencer",
@@ -72,9 +72,10 @@ PARAMETROS_INICIALES = [
     ("recordatorio_cuota_dias_antes", "1", "entero", "notificaciones", "Avisar cuotas de préstamo (días antes)"),
     ("recordatorio_apartado_dias_antes", "3", "entero", "notificaciones", "Avisar fin de plazo de apartados (días antes)"),
     ("recordatorio_hora_envio", "9", "entero", "notificaciones", "Hora a partir de la cual se generan y envían (0-23)"),
-    ("facturacion_proveedor", "NUBEFACT", "texto", "impuestos", "Proveedor de facturación electrónica"),
     ("facturacion_serie_boleta", "B001", "texto", "impuestos", "Serie de boletas por defecto"),
     ("facturacion_serie_factura", "F001", "texto", "impuestos", "Serie de facturas por defecto"),
+    ("facturacion_serie_nc_boleta", "BC01", "texto", "impuestos", "Serie de notas de crédito de boletas"),
+    ("facturacion_serie_nc_factura", "FC01", "texto", "impuestos", "Serie de notas de crédito de facturas"),
     ("facturacion_monto_boleta_sin_dni", "700", "decimal", "impuestos",
      "Monto máximo de boleta sin documento del cliente (S/)"),
     ("apartado_dias_plazo", "30", "entero", "ventas", "Días para completar el pago de un apartado"),
@@ -109,10 +110,11 @@ def sincronizar_permisos(db: Session) -> None:
 def ejecutar(db: Session) -> None:
     sincronizar_permisos(db)
 
-    admin_rol = db.scalar(select(Rol).where(Rol.es_sistema.is_(True)))
+    admin_rol = db.scalar(select(Rol).where(Rol.es_sistema.is_(True), Rol.es_desarrollador.is_(False)))
     if admin_rol is None:
         admin_rol = Rol(nombre="Administrador", descripcion="Acceso total al sistema", es_sistema=True)
         db.add(admin_rol)
+    dev_rol = _rol_desarrollador(db)
 
     if db.get(Empresa, 1) is None:
         db.add(
@@ -171,7 +173,47 @@ def ejecutar(db: Session) -> None:
 
     db.flush()
     _administrador(db, admin_rol, sucursal)
+    db.flush()
+    _desarrollador(db, dev_rol, sucursal)
     db.commit()
+
+
+def _rol_desarrollador(db: Session) -> Rol:
+    """Rol Desarrollador, protegido como el Administrador. Si ya había un rol con ese nombre, lo convierte."""
+    rol = db.scalar(select(Rol).where(Rol.es_desarrollador.is_(True)))
+    if rol is None:
+        rol = db.scalar(select(Rol).where(Rol.nombre == "Desarrollador"))
+        if rol is None:
+            rol = Rol(nombre="Desarrollador")
+            db.add(rol)
+        rol.es_sistema = rol.es_desarrollador = rol.activo = True
+        rol.descripcion = "Acceso total al sistema, más el apartado Desarrollador y la auditoría"
+        rol.permisos = []
+    return rol
+
+
+def _desarrollador(db: Session, dev_rol: Rol, sucursal: Sucursal) -> None:
+    """Crea el primer desarrollador con DEV_DNI y DEV_PIN, si se definieron y aún no hay ninguno."""
+    if not (settings.DEV_DNI and settings.DEV_PIN):
+        return
+    if db.scalar(select(Usuario).join(Rol).where(Rol.es_desarrollador.is_(True)).limit(1)):
+        return
+    dni = validar_dni(settings.DEV_DNI)
+    motivo = pin_debil(settings.DEV_PIN, dni)
+    if motivo:
+        raise RuntimeError(f"DEV_PIN no es válido: {motivo}")
+    existente = db.scalar(select(Usuario).where(Usuario.dni == dni))
+    if existente is not None:  # ese DNI ya es un usuario: pasa a ser desarrollador
+        existente.rol_id = dev_rol.id
+        return
+    username = "desarrollador"
+    if db.scalar(select(Usuario).where(Usuario.username == username)):
+        username = f"dev{dni}"
+    db.add(Usuario(
+        username=username, dni=dni, nombre_completo="Desarrollador del sistema",
+        password_hash=hash_password(settings.DEV_PIN), rol_id=dev_rol.id, sucursal_id=sucursal.id,
+        sedes=[sucursal], debe_cambiar_password=True,
+    ))
 
 
 def _administrador(db: Session, admin_rol: Rol, sucursal: Sucursal) -> None:

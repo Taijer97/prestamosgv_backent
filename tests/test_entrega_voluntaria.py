@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 
 from app.core.config import settings
-from tests.conftest import ADMIN, API
+from tests.conftest import ADMIN, API, login_dev
 from tests.test_empenos import base, crear, mover_fechas  # noqa: F401  (fixture base)
 from tests.test_tiempo_real import crear_usuario
 
@@ -49,7 +49,7 @@ def test_entrega_sin_diferencia(client, admin, base, db_session):  # noqa: F811
 
     r = client.get(f"{API}/empenos/{e['id']}/acta-entrega.pdf", headers=admin)
     assert r.status_code == 200 and r.content.startswith(b"%PDF")
-    bitacora = client.get(f"{API}/auditoria", headers=admin, params={"accion": "ENTREGA_VOLUNTARIA"}).json()
+    bitacora = client.get(f"{API}/auditoria", headers=login_dev(client), params={"accion": "ENTREGA_VOLUNTARIA"}).json()
     assert bitacora["total"] == 1
 
 

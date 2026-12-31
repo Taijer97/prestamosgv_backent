@@ -26,7 +26,9 @@ class UsuarioSesion(BaseModel):
     sedes: list[SucursalSesion] = []  # sedes en las que puede trabajar (la principal incluida)
     todas_las_sedes: bool = False  # puede elegir la vista consolidada de todas las sedes
     es_admin: bool
+    es_desarrollador: bool = False
     debe_cambiar_password: bool
+    tutorial_pendiente: bool = False  # aún no vio el tutorial de bienvenida
     permisos: list[str]
 
 
@@ -82,6 +84,7 @@ class ResetPinIn(BaseModel):
 
 class RolRef(Ref):
     es_sistema: bool
+    es_desarrollador: bool = False
 
 
 class SucursalRef(Esquema):
@@ -140,6 +143,7 @@ class RolOut(Esquema):
     nombre: str
     descripcion: str | None
     es_sistema: bool
+    es_desarrollador: bool = False
     activo: bool
     permiso_ids: list[int]
     total_usuarios: int = 0

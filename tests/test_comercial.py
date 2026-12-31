@@ -86,7 +86,7 @@ def test_compra_y_venta(client, admin, base):
     assert client.get(f"{API}/inventario/{prod['id']}", headers=admin).json()["estado"] == "DISPONIBLE"
     assert efectivo(client, admin) == Decimal("2800.00")
 
-    for url in (f"/ventas/{v['id']}/ticket.pdf", f"/compras/{c['id']}/constancia.pdf", f"/inventario/{prod['id']}/etiqueta.pdf"):
+    for url in (f"/ventas/{v['id']}/ticket.pdf", f"/compras/{c['id']}/constancia.pdf", f"/compras/{c['id']}/declaracion-jurada.pdf", f"/inventario/{prod['id']}/etiqueta.pdf"):
         r = client.get(f"{API}{url}", headers=admin)
         assert r.status_code == 200 and r.content.startswith(b"%PDF"), url
 
@@ -129,6 +129,26 @@ def test_apartado_completo(client, admin, base):
     assert efectivo(client, admin) == Decimal("3100.00")
     r = client.get(f"{API}/apartados/pagos/{pago['id']}/ticket.pdf", headers=admin)
     assert r.content.startswith(b"%PDF")
+
+
+def test_apartado_elige_igv(client, admin, base):
+    """El apartado guarda si es con IGV o exonerado y la venta que genera al completarse lo respeta."""
+    prod = comprar(client, admin, base)["productos"][0]
+    datos = {"cliente_id": base["cliente"]["id"], "lineas": [{"producto_id": prod["id"], "precio": "300"}]}
+    a = client.post(f"{API}/apartados", headers=admin, json={**datos, "pago_inicial": "100", "afectacion_igv": "EXONERADO"}).json()
+    assert a["afectacion_igv"] == "EXONERADO"
+    client.post(f"{API}/apartados/{a['id']}/abonos", headers=admin, json={"monto": "200"})
+    a = client.get(f"{API}/apartados/{a['id']}", headers=admin).json()
+    venta = client.get(f"{API}/ventas/{a['venta_id']}", headers=admin).json()
+    assert venta["afectacion_igv"] == "EXONERADO" and Decimal(venta["igv"]) == 0
+
+    # Sin elegir: la de la sede (gravada), con su IGV incluido
+    prod = comprar(client, admin, base)["productos"][0]
+    a = client.post(f"{API}/apartados", headers=admin, json={
+        "cliente_id": base["cliente"]["id"], "lineas": [{"producto_id": prod["id"], "precio": "300"}], "pago_inicial": "300"}).json()
+    assert a["afectacion_igv"] == "GRAVADO"
+    venta = client.get(f"{API}/ventas/{a['venta_id']}", headers=admin).json()
+    assert venta["afectacion_igv"] == "GRAVADO" and Decimal(venta["igv"]) == Decimal("45.76")
 
 
 def test_apartado_cancelado_con_penalidad(client, admin, base, db_session):

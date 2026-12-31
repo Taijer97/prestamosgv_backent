@@ -1,11 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.core.database import get_db
+from app.core.database import Base, get_db
 from app.core.deps import requiere
 from app.core.security import hash_password
-from app.models import Rol, Sucursal, Usuario
+from app.models import Bitacora, Rol, Sucursal, Usuario, usuario_sucursales
 from app.schemas.comun import Mensaje, Pagina, paginar
 from app.core.pin import pin_debil
 from app.schemas.seguridad import ResetPinIn, UsuarioCreate, UsuarioOut, UsuarioUpdate
@@ -30,6 +30,19 @@ def _validar_refs(db: Session, rol_id: int, sucursal_id: int | None) -> Rol:
         if suc is None or not suc.activa:
             raise HTTPException(400, "La sucursal seleccionada no existe o está inactiva")
     return rol
+
+
+def _proteger_desarrollador(actual: Usuario, *roles: Rol) -> None:
+    """Solo un desarrollador asigna el rol Desarrollador o administra a quien lo tiene."""
+    if any(r.es_desarrollador for r in roles) and not actual.es_desarrollador:
+        raise HTTPException(403, "Solo un desarrollador puede asignar el rol Desarrollador o modificar a sus usuarios")
+
+
+def _otros_desarrolladores_activos(db: Session, excepto_id: int) -> int:
+    return db.scalar(
+        select(func.count()).select_from(Usuario).join(Rol)
+        .where(Rol.es_desarrollador.is_(True), Usuario.activo.is_(True), Usuario.id != excepto_id)
+    ) or 0
 
 
 def _ids(u: Usuario) -> list[int]:
@@ -105,7 +118,7 @@ def crear(
         raise HTTPException(409, "El nombre de usuario ya existe")
     _validar_dni(db, datos.dni)
     _validar_pin(datos.pin, datos.dni)
-    _validar_refs(db, datos.rol_id, datos.sucursal_id)
+    _proteger_desarrollador(actual, _validar_refs(db, datos.rol_id, datos.sucursal_id))
     sedes = _sedes(db, datos.sucursal_id, datos.sede_ids)
     u = Usuario(
         username=username,
@@ -138,11 +151,15 @@ def actualizar(
 ):
     u = _obtener(db, usuario_id)
     nuevo_rol = _validar_refs(db, datos.rol_id, datos.sucursal_id)
+    _proteger_desarrollador(actual, u.rol, nuevo_rol)
     if u.id == actual.id and not datos.activo:
         raise HTTPException(400, "No puede desactivar su propio usuario")
     pierde_admin = u.es_admin and u.activo and (not nuevo_rol.es_sistema or not datos.activo)
     if pierde_admin and _otros_admins_activos(db, u.id) == 0:
         raise HTTPException(400, "Debe existir al menos un administrador activo")
+    pierde_dev = u.es_desarrollador and u.activo and (not nuevo_rol.es_desarrollador or not datos.activo)
+    if pierde_dev and _otros_desarrolladores_activos(db, u.id) == 0:
+        raise HTTPException(400, "Debe existir al menos un desarrollador activo")
 
     _validar_dni(db, datos.dni, u.id)
     sedes = _sedes(db, datos.sucursal_id, datos.sede_ids)
@@ -177,6 +194,7 @@ def restablecer_pin(
     actual: Usuario = Depends(requiere("usuarios.editar")),
 ):
     u = _obtener(db, usuario_id)
+    _proteger_desarrollador(actual, u.rol)
     if not u.dni:
         raise HTTPException(400, "Asigne primero el DNI del usuario")
     _validar_pin(datos.pin, u.dni)
@@ -199,6 +217,7 @@ def desbloquear(
     actual: Usuario = Depends(requiere("usuarios.editar")),
 ):
     u = _obtener(db, usuario_id)
+    _proteger_desarrollador(actual, u.rol)
     u.intentos_fallidos = 0
     u.bloqueado_hasta = None
     registrar(db, request=request, usuario=actual, accion="DESBLOQUEAR", entidad="usuarios", entidad_id=u.id,
@@ -215,6 +234,7 @@ def desactivar(
     actual: Usuario = Depends(requiere("usuarios.eliminar")),
 ):
     u = _obtener(db, usuario_id)
+    _proteger_desarrollador(actual, u.rol)
     if u.id == actual.id:
         raise HTTPException(400, "No puede desactivar su propio usuario")
     if u.es_admin and _otros_admins_activos(db, u.id) == 0:
@@ -225,3 +245,56 @@ def desactivar(
               descripcion=f"Usuario {u.username}")
     db.commit()
     return Mensaje(mensaje="Usuario desactivado")
+
+
+# Eventos de bitácora que no son operaciones: no impiden el borrado definitivo
+ACCIONES_DE_SESION = ("LOGIN", "LOGOUT", "CAMBIO_PIN")
+
+
+def _operaciones(db: Session, usuario_id: int) -> int:
+    """Cuántos registros del sistema (fuera de sus sedes y sus ingresos) apuntan al usuario."""
+    total = 0
+    for tabla in Base.metadata.sorted_tables:
+        if tabla.name == usuario_sucursales.name:
+            continue
+        for fk in tabla.foreign_keys:
+            if fk.column.table.name != "usuarios":
+                continue
+            consulta = select(func.count()).select_from(tabla).where(fk.parent == usuario_id)
+            if tabla.name == Bitacora.__tablename__:
+                consulta = consulta.where(Bitacora.accion.not_in(ACCIONES_DE_SESION))
+            total += db.scalar(consulta) or 0
+    return total
+
+
+@router.delete("/{usuario_id}/definitivo", response_model=Mensaje)
+def eliminar_definitivo(
+    usuario_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    actual: Usuario = Depends(requiere("usuarios.eliminar")),
+):
+    """Borra un usuario para siempre. Solo el desarrollador, y solo si el usuario no registró operaciones."""
+    if not actual.es_desarrollador:
+        raise HTTPException(403, "Solo un desarrollador puede eliminar usuarios definitivamente")
+    u = _obtener(db, usuario_id)
+    if u.id == actual.id:
+        raise HTTPException(400, "No puede eliminar su propio usuario")
+    if u.activo and u.es_admin and _otros_admins_activos(db, u.id) == 0:
+        raise HTTPException(400, "Debe existir al menos un administrador activo")
+    if u.activo and u.es_desarrollador and _otros_desarrolladores_activos(db, u.id) == 0:
+        raise HTTPException(400, "Debe existir al menos un desarrollador activo")
+    if _operaciones(db, u.id):
+        raise HTTPException(
+            409, f"{u.username} tiene operaciones registradas y no se puede eliminar; desactívelo en su lugar")
+
+    datos = {**snapshot(u), "sedes": _ids(u), "rol": u.rol.nombre}
+    # Sus ingresos y salidas quedan en la bitácora, pero sin el vínculo al usuario borrado
+    db.execute(update(Bitacora).where(Bitacora.usuario_id == u.id).values(usuario_id=None))
+    u.sedes = []
+    db.delete(u)
+    db.flush()
+    registrar(db, request=request, usuario=actual, accion="ELIMINAR", entidad="usuarios", entidad_id=usuario_id,
+              descripcion=f"Usuario {datos.get('username')} eliminado definitivamente", antes=datos)
+    db.commit()
+    return Mensaje(mensaje="Usuario eliminado definitivamente")

@@ -4,7 +4,8 @@ Una vez al día, a partir de la hora configurada (`recordatorio_hora_envio`):
 1. Actualiza estados de empeños (vencidos, remates → inventario).
 2. Genera los recordatorios de WhatsApp del día.
 3. Si el modo es API, los envía.
-Cada 15 minutos reintenta los envíos fallidos y revisa si ya es hora. Uso: python -m app.tareas
+Cada 15 minutos reintenta los envíos fallidos, consulta en SUNAT las bajas de comprobantes en proceso y revisa si
+ya es hora. Uso: python -m app.tareas
 """
 
 import logging
@@ -15,7 +16,7 @@ from sqlalchemy import func, select
 from app.core.database import SessionLocal
 from app.core.tiempo import ahora
 from app.models import CuotaPrestamo, Prestamo
-from app.services import eventos, notificaciones, parametros
+from app.services import eventos, facturacion, notificaciones, parametros
 from app.services.empenos import sincronizar_estados
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -36,6 +37,9 @@ def ciclo(ultimo_dia):
         envio = notificaciones.enviar_pendientes(db)
         if envio["enviados"] or envio["errores"]:
             log.info("WhatsApp API: %s enviados, %s con error", envio["enviados"], envio["errores"])
+        bajas = facturacion.revisar_bajas_pendientes(db)
+        if bajas:
+            log.info("SUNAT: %s bajas de comprobantes resueltas", bajas)
     return ultimo_dia
 
 

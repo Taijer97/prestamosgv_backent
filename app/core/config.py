@@ -31,6 +31,10 @@ class Settings(BaseSettings):
     ADMIN_USERNAME: str = "admin"
     ADMIN_DNI: str = "12345678"
     ADMIN_PIN: str = "482915"
+    # Primer usuario con el rol Desarrollador (opcional): el seed lo crea si se definen los dos y aún no hay
+    # ningún desarrollador. Después, solo otro desarrollador puede asignar ese rol.
+    DEV_DNI: str = ""
+    DEV_PIN: str = ""
 
     # Intentos fallidos de PIN antes de bloquear la cuenta por MINUTOS_BLOQUEO_LOGIN
     MAX_INTENTOS_LOGIN: int = 3
@@ -40,9 +44,9 @@ class Settings(BaseSettings):
     WHATSAPP_PHONE_NUMBER_ID: str = ""
     WHATSAPP_API_VERSION: str = "v21.0"
 
-    # Proveedor de facturación electrónica (Nubefact: ruta y token de su panel)
-    NUBEFACT_RUTA: str = ""
-    NUBEFACT_TOKEN: str = ""
+    # Clave con la que se cifran en la base de datos el certificado digital y la clave SOL (emisión directa a
+    # SUNAT). Vacía = se deriva de SECRET_KEY. Si cambia, hay que volver a cargar el certificado y la clave SOL.
+    CLAVE_CIFRADO: str = ""
     MINUTOS_BLOQUEO_LOGIN: int = 15
 
     # Redis: mensajes en vivo entre procesos (API, worker), caché y límites. Vacío = todo en memoria del proceso

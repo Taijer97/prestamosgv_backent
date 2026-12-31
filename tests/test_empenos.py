@@ -195,7 +195,7 @@ def test_busqueda_y_pdfs(client, admin, base):
     assert client.get(f"{API}/empenos", headers=admin, params={"estado": "ACTIVOS"}).json()["total"] == 1
     p = client.post(f"{API}/empenos/{e['id']}/pagos", headers=admin, json={}).json()
     sesion = client.get(f"{API}/caja/actual", headers=admin).json()["id"]
-    for url in (f"/empenos/{e['id']}/contrato.pdf", f"/empenos/{e['id']}/ticket.pdf",
+    for url in (f"/empenos/{e['id']}/contrato.pdf", f"/empenos/{e['id']}/declaracion-jurada.pdf", f"/empenos/{e['id']}/ticket.pdf",
                 f"/empenos/pagos/{p['id']}/ticket.pdf", f"/caja/sesiones/{sesion}/reporte.pdf"):
         r = client.get(f"{API}{url}", headers=admin)
         assert r.status_code == 200, url

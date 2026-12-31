@@ -181,3 +181,12 @@ def test_fallos_del_supervisor_cuentan_para_su_bloqueo(client, admin):
     assert codigos == [403, 403, 423]
     # El supervisor quedó bloqueado también para entrar al sistema
     assert client.post(f"{API}/auth/login", json=ADMIN).status_code == 423
+
+
+def test_tutorial_de_bienvenida(client, admin):
+    assert client.get(f"{API}/auth/me", headers=admin).json()["tutorial_pendiente"] is True
+    r = client.post(f"{API}/auth/tutorial", headers=admin)
+    assert r.status_code == 200 and r.json()["tutorial_pendiente"] is False
+    assert client.post(f"{API}/auth/tutorial", headers=admin).json()["tutorial_pendiente"] is False
+    assert client.get(f"{API}/auth/me", headers=admin).json()["tutorial_pendiente"] is False
+    assert client.post(f"{API}/auth/tutorial").status_code == 401

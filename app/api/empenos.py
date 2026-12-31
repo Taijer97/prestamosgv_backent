@@ -462,6 +462,12 @@ def contrato(empeno_id: int, db: Session = Depends(get_db), actual: Usuario = De
     return _pdf(pdf.contrato_empeno(db, e), f"contrato-{e.codigo}.pdf")
 
 
+@router.get("/{empeno_id}/declaracion-jurada.pdf")
+def declaracion_jurada(empeno_id: int, db: Session = Depends(get_db), actual: Usuario = Depends(requiere("empenos.ver"))):
+    e = _obtener(db, actual, empeno_id)
+    return _pdf(pdf.declaracion_jurada_origen(db, e), f"declaracion-jurada-{e.codigo}.pdf")
+
+
 @router.get("/{empeno_id}/ticket.pdf")
 def ticket_empeno(empeno_id: int, db: Session = Depends(get_db), actual: Usuario = Depends(requiere("empenos.ver"))):
     e = _obtener(db, actual, empeno_id)

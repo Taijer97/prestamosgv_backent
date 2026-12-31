@@ -2,24 +2,26 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.sedes import en_sede, exigir_misma_sede
 from app.core.deps import requiere
+from app.core.sedes import en_sede, exigir_misma_sede
 from app.models import Comprobante, Usuario, Venta
 from app.schemas.comun import Esquema, Pagina, paginar
 from app.services import facturacion as svc
+from app.services import pdf as pdf_svc
 from app.services.auditoria import registrar
 
 router = APIRouter(tags=["Facturación electrónica"])
 
-# Cliente HTTP inyectable (los tests lo reemplazan por uno simulado)
-def proveedor() -> svc.Nubefact:
-    return svc.Nubefact()
+
+# Cliente del servicio web de SUNAT, inyectable (los tests lo reemplazan por uno simulado)
+def proveedor() -> svc.Proveedor:
+    return svc.cliente
 
 
 class ComprobanteOut(Esquema):
@@ -39,10 +41,16 @@ class ComprobanteOut(Esquema):
     total: Decimal
     estado: str
     descripcion_sunat: str | None
-    enlace_pdf: str | None
-    enlace_xml: str | None
+    enlace_pdf: str | None  # solo comprobantes antiguos (Nubefact)
+    tiene_xml: bool
+    codigo_hash: str | None
     intentos: int
     motivo_anulacion: str | None
+    comprobante_ref_id: int | None
+    referencia_numero: str | None
+    motivo_codigo: str | None
+    resumen_id: str | None
+    ticket: str | None
 
 
 class EmitirIn(BaseModel):
@@ -51,6 +59,11 @@ class EmitirIn(BaseModel):
 
 class AnularComprobanteIn(BaseModel):
     motivo: str = Field(min_length=5, max_length=100)
+
+
+class NotaCreditoIn(BaseModel):
+    motivo_codigo: Literal["01", "02", "06"]
+    motivo: str = Field(min_length=5, max_length=250)
 
 
 def _obtener(db: Session, usuario: Usuario, comprobante_id: int) -> Comprobante:
@@ -63,7 +76,9 @@ def _obtener(db: Session, usuario: Usuario, comprobante_id: int) -> Comprobante:
 
 @router.get("/comprobantes/estado")
 def estado(db: Session = Depends(get_db), actual: Usuario = Depends(requiere("facturacion.ver"))):
-    return {"activa": svc.activa(db), "proveedor_configurado": svc.proveedor_configurado()}
+    falta = svc.faltantes(db)
+    return {"activa": svc.activa(db), "proveedor_configurado": not falta, "faltantes": falta,
+            "modo": svc.configuracion(db).modo, "motivos_nota": svc.MOTIVOS_NOTA}
 
 
 @router.get("/comprobantes", response_model=Pagina[ComprobanteOut])
@@ -91,20 +106,15 @@ def listar(
     return Pagina(items=items, total=total, pagina=pagina, tamano=tamano)
 
 
-def _enviar(db: Session, comp: Comprobante, nube: svc.Nubefact) -> Comprobante:
-    venta = db.get(Venta, comp.venta_id)
-    try:
-        datos = nube.emitir(svc.cuerpo_nubefact(db, comp, venta))
-    except Exception as exc:  # noqa: BLE001 - red caída, tiempo de espera, etc.: queda en ERROR para reintentar
-        datos = {"errors": f"No se pudo conectar con el proveedor: {exc}"}
-    svc.aplicar_respuesta(comp, datos)
+def _enviar(db: Session, comp: Comprobante, prov: svc.Proveedor) -> Comprobante:
+    svc.enviar(db, comp, prov)
     db.commit()
     return comp
 
 
 @router.post("/ventas/{venta_id}/comprobante", response_model=ComprobanteOut, status_code=201)
 def emitir(venta_id: int, datos: EmitirIn, request: Request, db: Session = Depends(get_db),
-           actual: Usuario = Depends(requiere("facturacion.emitir")), nube: svc.Nubefact = Depends(proveedor)):
+           actual: Usuario = Depends(requiere("facturacion.emitir")), prov: svc.Proveedor = Depends(proveedor)):
     venta = db.scalar(select(Venta).where(Venta.id == venta_id).with_for_update())
     if venta is None:
         raise HTTPException(404, "Venta no encontrada")
@@ -113,44 +123,69 @@ def emitir(venta_id: int, datos: EmitirIn, request: Request, db: Session = Depen
     registrar(db, request=request, usuario=actual, accion="EMITIR", entidad="comprobantes", entidad_id=comp.id,
               descripcion=f"{comp.numero_completo} de la venta {venta.codigo} por S/ {comp.total}")
     db.commit()  # el número queda reservado aunque el envío falle
-    return _enviar(db, comp, nube)
+    return _enviar(db, comp, prov)
 
 
 @router.post("/comprobantes/{comprobante_id}/reintentar", response_model=ComprobanteOut)
 def reintentar(comprobante_id: int, db: Session = Depends(get_db),
-               actual: Usuario = Depends(requiere("facturacion.emitir")), nube: svc.Nubefact = Depends(proveedor)):
+               actual: Usuario = Depends(requiere("facturacion.emitir")), prov: svc.Proveedor = Depends(proveedor)):
     comp = _obtener(db, actual, comprobante_id)
     if comp.estado != "ERROR":
         raise HTTPException(409, "Solo se reintentan comprobantes con error")
-    return _enviar(db, comp, nube)
+    return _enviar(db, comp, prov)
 
 
 @router.post("/comprobantes/{comprobante_id}/consultar", response_model=ComprobanteOut)
 def consultar(comprobante_id: int, db: Session = Depends(get_db),
-              actual: Usuario = Depends(requiere("facturacion.ver")), nube: svc.Nubefact = Depends(proveedor)):
+              actual: Usuario = Depends(requiere("facturacion.ver")), prov: svc.Proveedor = Depends(proveedor)):
     comp = _obtener(db, actual, comprobante_id)
-    if comp.estado not in ("PENDIENTE", "ACEPTADO"):
-        raise HTTPException(409, "Este comprobante no se puede consultar")
-    datos = nube.consultar(comp)
-    if not datos.get("errors"):
-        svc.aplicar_respuesta(comp, datos)
-        db.commit()
+    svc.consultar(db, comp, prov)
+    db.commit()
     return comp
 
 
 @router.post("/comprobantes/{comprobante_id}/anular", response_model=ComprobanteOut)
 def anular(comprobante_id: int, datos: AnularComprobanteIn, request: Request, db: Session = Depends(get_db),
-           actual: Usuario = Depends(requiere("facturacion.anular")), nube: svc.Nubefact = Depends(proveedor)):
+           actual: Usuario = Depends(requiere("facturacion.anular")), prov: svc.Proveedor = Depends(proveedor)):
     comp = _obtener(db, actual, comprobante_id)
-    if comp.estado not in ("ACEPTADO", "PENDIENTE", "ERROR"):
-        raise HTTPException(409, f"No se puede anular un comprobante {comp.estado.lower()}")
-    if comp.estado != "ERROR":  # un comprobante con error nunca llegó a SUNAT: se anula solo localmente
-        respuesta = nube.anular(comp, datos.motivo)
-        if respuesta.get("errors"):
-            raise HTTPException(502, f"El proveedor rechazó la anulación: {respuesta['errors']}")
-    comp.estado = "ANULADO"
-    comp.motivo_anulacion = datos.motivo
+    svc.anular(db, comp, datos.motivo, prov)
     registrar(db, request=request, usuario=actual, accion="ANULAR", entidad="comprobantes", entidad_id=comp.id,
-              descripcion=f"{comp.numero_completo}: {datos.motivo}")
+              descripcion=f"{comp.numero_completo}: {datos.motivo}" + (f" ({comp.resumen_id})" if comp.resumen_id else ""))
     db.commit()
     return comp
+
+
+@router.post("/comprobantes/{comprobante_id}/nota-credito", response_model=ComprobanteOut, status_code=201)
+def nota_credito(comprobante_id: int, datos: NotaCreditoIn, request: Request, db: Session = Depends(get_db),
+                 actual: Usuario = Depends(requiere("facturacion.anular")), prov: svc.Proveedor = Depends(proveedor)):
+    original = _obtener(db, actual, comprobante_id)
+    nota = svc.preparar_nota(db, original, datos.motivo_codigo, datos.motivo, actual)
+    registrar(db, request=request, usuario=actual, accion="EMITIR", entidad="comprobantes", entidad_id=nota.id,
+              descripcion=f"Nota de crédito {nota.numero_completo} de {original.numero_completo}: {datos.motivo}")
+    db.commit()
+    return _enviar(db, nota, prov)
+
+
+@router.get("/comprobantes/{comprobante_id}/pdf")
+def pdf(comprobante_id: int, db: Session = Depends(get_db), actual: Usuario = Depends(requiere("facturacion.ver"))):
+    comp = _obtener(db, actual, comprobante_id)
+    return Response(pdf_svc.comprobante_electronico(db, comp), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="{comp.numero_completo}.pdf"'})
+
+
+@router.get("/comprobantes/{comprobante_id}/xml")
+def xml(comprobante_id: int, db: Session = Depends(get_db), actual: Usuario = Depends(requiere("facturacion.ver"))):
+    comp = _obtener(db, actual, comprobante_id)
+    if not comp.xml:
+        raise HTTPException(404, "Este comprobante no tiene XML guardado")
+    return Response(comp.xml, media_type="application/xml",
+                    headers={"Content-Disposition": f'attachment; filename="{svc.nombre_archivo(db, comp)}.xml"'})
+
+
+@router.get("/comprobantes/{comprobante_id}/cdr")
+def cdr(comprobante_id: int, db: Session = Depends(get_db), actual: Usuario = Depends(requiere("facturacion.ver"))):
+    comp = _obtener(db, actual, comprobante_id)
+    if not comp.cdr:
+        raise HTTPException(404, "SUNAT aún no entregó la constancia de recepción (CDR) de este comprobante")
+    return Response(comp.cdr, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="R-{svc.nombre_archivo(db, comp)}.zip"'})

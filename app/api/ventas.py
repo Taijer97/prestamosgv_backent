@@ -12,6 +12,7 @@ from app.core.database import get_db
 from app.core.sedes import en_sede, exigir_misma_sede, sede_para_operar
 from app.core.deps import requiere
 from app.core.tiempo import ahora
+from app.models.notificacion import ESTADOS_VIGENTES
 from app.models import (
     Apartado,
     ApartadoDetalle,
@@ -93,9 +94,9 @@ def _productos(db: Session, request: Request, actual: Usuario, lineas: list[Line
     return resultado, autorizador
 
 
-def _igv(db: Session, sucursal_id: int, total: Decimal) -> tuple[str, Decimal]:
-    """(afectación, IGV incluido) según la sucursal donde se vende."""
-    af = igv_svc.afectacion(db, sucursal_id)
+def _igv(db: Session, sucursal_id: int, total: Decimal, elegida: str | None = None) -> tuple[str, Decimal]:
+    """(afectación, IGV incluido): la elegida en la venta o, si no se eligió, la de la sucursal donde se vende."""
+    af = elegida or igv_svc.afectacion(db, sucursal_id)
     return af, igv_svc.igv_incluido(db, total, af)
 
 
@@ -145,7 +146,7 @@ def vender(datos: VentaIn, request: Request, db: Session = Depends(get_db),
 
     subtotal = sum((p.precio_venta for p, _ in items), CERO)
     total = sum((precio for _, precio in items), CERO)
-    afectacion, igv = _igv(db, sede_id, total)
+    afectacion, igv = _igv(db, sede_id, total, datos.afectacion_igv)
     v = Venta(
         codigo=siguiente(db, sede_id, "VENTA"), sucursal_id=sede_id,
         cliente_id=cliente.id if cliente else None, usuario_id=actual.id, sesion_caja_id=sesion.id,
@@ -182,7 +183,7 @@ def anular_venta(venta_id: int, datos: AnularIn, request: Request, db: Session =
         raise HTTPException(409, "La venta ya está anulada")
     if v.apartado_id:
         raise HTTPException(409, "Las ventas que provienen de un apartado no se anulan desde aquí")
-    if v.comprobante and v.comprobante.estado in ("PENDIENTE", "ACEPTADO"):
+    if v.comprobante and v.comprobante.estado in ESTADOS_VIGENTES:
         raise HTTPException(409, f"Anule primero el comprobante {v.comprobante.numero_completo}")
     sesion = caja_svc.exigir_caja(db, actual)
     v.estado = "ANULADA"
@@ -261,7 +262,7 @@ def _completar(db: Session, a: Apartado, actual: Usuario) -> Venta:
     a.estado = "COMPLETADO"
     a.fecha_cierre = ahora()
     subtotal = sum((d.precio_lista for d in a.detalles), CERO)
-    afectacion, igv = _igv(db, a.sucursal_id, a.total)
+    afectacion, igv = _igv(db, a.sucursal_id, a.total, a.afectacion_igv)
     v = Venta(
         codigo=siguiente(db, a.sucursal_id, "VENTA"), sucursal_id=a.sucursal_id, cliente_id=a.cliente_id,
         usuario_id=actual.id, apartado_id=a.id, subtotal=subtotal, descuento=subtotal - a.total, total=a.total,
@@ -295,6 +296,7 @@ def apartar(datos: ApartadoIn, request: Request, db: Session = Depends(get_db),
     a = Apartado(
         codigo=siguiente(db, sede_id, "APARTADO"), sucursal_id=sede_id, cliente_id=cliente.id,
         usuario_id=actual.id, total=total, pagado=datos.pago_inicial,
+        afectacion_igv=datos.afectacion_igv or igv_svc.afectacion(db, sede_id),
         fecha_limite=ahora().date() + timedelta(days=int(_param(db, "apartado_dias_plazo", "30"))),
         detalles=[ApartadoDetalle(producto_id=p.id, descripcion=p.descripcion, precio_lista=p.precio_venta,
                                   precio=precio) for p, precio in items],

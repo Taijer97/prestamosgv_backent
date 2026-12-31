@@ -22,13 +22,14 @@ def carpeta(subcarpeta: str) -> Path:
     return ruta
 
 
-async def guardar_imagen(archivo: UploadFile, subcarpeta: str) -> str:
+async def guardar_imagen(archivo: UploadFile, subcarpeta: str, max_mb: int | None = None) -> str:
     extension = TIPOS_IMAGEN.get(archivo.content_type or "")
     if not extension:
         raise HTTPException(400, "Formato no permitido. Use JPG, PNG o WEBP.")
-    contenido = await archivo.read(settings.MAX_UPLOAD_MB * 1024 * 1024 + 1)
-    if len(contenido) > settings.MAX_UPLOAD_MB * 1024 * 1024:
-        raise HTTPException(400, f"El archivo supera {settings.MAX_UPLOAD_MB} MB.")
+    limite = max_mb or settings.MAX_UPLOAD_MB
+    contenido = await archivo.read(limite * 1024 * 1024 + 1)
+    if len(contenido) > limite * 1024 * 1024:
+        raise HTTPException(400, f"El archivo supera {limite} MB.")
     if not any(contenido.startswith(f) for f in FIRMAS[extension]):
         raise HTTPException(400, "El archivo no es una imagen válida.")
     nombre = f"{uuid.uuid4().hex}{extension}"

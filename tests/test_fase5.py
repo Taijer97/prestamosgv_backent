@@ -5,10 +5,8 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from app.api import comprobantes as api_comprobantes
 from app.core.config import settings
 from app.core.tiempo import ahora
-from app.main import app
 from app.models import Empeno, Notificacion
 from app.services import notificaciones as svc
 from tests.conftest import API
@@ -121,91 +119,6 @@ def test_envio_por_api(client, admin, base, db_session, monkeypatch):
     assert [p["text"] for p in plantilla["components"][0]["parameters"]][1] == e["codigo"]
 
 
-# ---------------------------------------------------------------- facturación
-class NubefactFalso:
-    def __init__(self):
-        self.enviados = []
-
-    def emitir(self, cuerpo):
-        self.enviados.append(cuerpo)
-        return {"aceptada_por_sunat": cuerpo["tipo_de_comprobante"] == 1, "enlace_del_pdf": "https://pdf",
-                "sunat_description": "La Factura ha sido aceptada", "codigo_hash": "abc"}
-
-    def consultar(self, c):
-        return {"aceptada_por_sunat": True, "sunat_description": "Aceptada"}
-
-    def anular(self, c, motivo):
-        return {"numero": 1}
-
-
-@pytest.fixture()
-def nube(monkeypatch):
-    falso = NubefactFalso()
-    monkeypatch.setattr(settings, "NUBEFACT_RUTA", "https://demo")
-    monkeypatch.setattr(settings, "NUBEFACT_TOKEN", "t")
-    app.dependency_overrides[api_comprobantes.proveedor] = lambda: falso
-    yield falso
-    app.dependency_overrides.pop(api_comprobantes.proveedor, None)
-
-
-def vender(client, admin, cliente_id=None, precio="236"):
-    c = client.post(f"{API}/clientes", headers=admin, json={**CLIENTE, "numero_documento": "40999888"}).json() \
-        if cliente_id == "nuevo" else None
-    compra = client.post(f"{API}/compras", headers=admin, json={"cliente_id": 1, "articulos": [
-        {"categoria_id": 1, "descripcion": "Parlante JBL", "estado_conservacion": "BUENO", "precio_compra": "100",
-         "precio_venta": precio}]}).json()
-    pid = compra["productos"][0]["id"]
-    return client.post(f"{API}/ventas", headers=admin, json={
-        "cliente_id": (c["id"] if c else cliente_id), "lineas": [{"producto_id": pid, "precio": precio}]}).json()
-
-
-def test_facturacion(client, admin, base, nube):
-    v = vender(client, admin)
-    assert client.post(f"{API}/ventas/{v['id']}/comprobante", headers=admin, json={"tipo": "BOLETA"}).status_code == 409  # desactivada
-    client.put(f"{API}/configuracion/parametros", headers=admin, json={"facturacion_electronica_activa": "true"})
-
-    assert client.post(f"{API}/ventas/{v['id']}/comprobante", headers=admin, json={"tipo": "FACTURA"}).status_code == 400  # sin RUC
-    r = client.post(f"{API}/ventas/{v['id']}/comprobante", headers=admin, json={"tipo": "BOLETA"})
-    assert r.status_code == 201, r.text
-    c = r.json()
-    assert c["numero_completo"] == "B001-00000001" and c["estado"] == "PENDIENTE"
-    assert Decimal(c["gravada"]) == Decimal("200.00") and Decimal(c["igv"]) == Decimal("36.00")
-    cuerpo = nube.enviados[0]
-    assert cuerpo["cliente_tipo_de_documento"] == "-" and cuerpo["items"][0]["valor_unitario"] == "200.00"
-    # No se emite dos veces ni se anula la venta con comprobante vigente
-    assert client.post(f"{API}/ventas/{v['id']}/comprobante", headers=admin, json={"tipo": "BOLETA"}).status_code == 409
-    assert client.post(f"{API}/ventas/{v['id']}/anular", headers=admin, json={"motivo": "Devolución"}).status_code == 409
-    assert client.get(f"{API}/ventas/{v['id']}", headers=admin).json()["comprobante"]["numero_completo"] == "B001-00000001"
-
-    assert client.post(f"{API}/comprobantes/{c['id']}/consultar", headers=admin).json()["estado"] == "ACEPTADO"
-    r = client.post(f"{API}/comprobantes/{c['id']}/anular", headers=admin, json={"motivo": "Devolución del cliente"})
-    assert r.json()["estado"] == "ANULADO"
-    assert client.post(f"{API}/ventas/{v['id']}/anular", headers=admin, json={"motivo": "Devolución"}).status_code == 200
-
-    # Boleta sin DNI por encima del tope
-    v2 = vender(client, admin, precio="800")
-    assert client.post(f"{API}/ventas/{v2['id']}/comprobante", headers=admin, json={"tipo": "BOLETA"}).status_code == 400
-
-    # Factura a cliente con RUC
-    ruc = client.post(f"{API}/clientes", headers=admin, json={"tipo_documento": "RUC", "numero_documento": "20601234567",
-                                                              "razon_social": "Comercial Lima SAC"}).json()
-    v3 = vender(client, admin, cliente_id=ruc["id"])
-    r = client.post(f"{API}/ventas/{v3['id']}/comprobante", headers=admin, json={"tipo": "FACTURA"}).json()
-    assert r["numero_completo"] == "F001-00000001" and r["estado"] == "ACEPTADO"
-    assert nube.enviados[-1]["cliente_tipo_de_documento"] == "6"
-
-
-def test_error_del_proveedor_se_reintenta(client, admin, base, nube):
-    client.put(f"{API}/configuracion/parametros", headers=admin, json={"facturacion_electronica_activa": "true"})
-    v = vender(client, admin)
-    nube.emitir = lambda cuerpo: {"errors": "Servicio no disponible"}
-    c = client.post(f"{API}/ventas/{v['id']}/comprobante", headers=admin, json={"tipo": "BOLETA"}).json()
-    assert c["estado"] == "ERROR" and "no disponible" in c["descripcion_sunat"]
-    nube.emitir = NubefactFalso().emitir
-    c = client.post(f"{API}/comprobantes/{c['id']}/reintentar", headers=admin).json()
-    assert c["estado"] == "PENDIENTE" and c["numero_completo"] == "B001-00000001"  # conserva el número
-
-
 # ---------------------------------------------------------------- reportes
 def test_reportes(client, admin, base, db_session):
     e = empeno(client, admin, base["cliente"]["id"])
@@ -242,28 +155,3 @@ def test_dashboard_movimiento(client, admin, base):
     assert r[-1]["prestamos"] == 0
     res = client.get(f"{API}/dashboard/resumen", headers=admin).json()
     assert res["pagos_empenos_hoy"] == 0 and "pagos_prestamos_hoy" in res
-
-
-def test_sucursal_exonerada_de_igv(client, admin, base, nube):
-    """Ley de la Amazonía: la sucursal exonerada vende sin IGV; las ventas anteriores no cambian."""
-    gravada = vender(client, admin)
-    assert gravada["afectacion_igv"] == "GRAVADO" and Decimal(gravada["igv"]) == Decimal("36.00")
-
-    s = client.get(f"{API}/sucursales/1", headers=admin).json()
-    r = client.put(f"{API}/sucursales/1", headers=admin, json={
-        **{k: v for k, v in s.items() if k != "id"}, "exonerada_igv": True})
-    assert r.status_code == 200, r.text
-    assert r.json()["exonerada_igv"] is True
-
-    v = vender(client, admin)
-    assert v["afectacion_igv"] == "EXONERADO" and Decimal(v["igv"]) == 0 and Decimal(v["total"]) == 236
-    assert client.get(f"{API}/ventas/{gravada['id']}", headers=admin).json()["afectacion_igv"] == "GRAVADO"
-    assert client.get(f"{API}/ventas/{v['id']}/ticket.pdf", headers=admin).status_code == 200
-
-    client.put(f"{API}/configuracion/parametros", headers=admin, json={"facturacion_electronica_activa": "true"})
-    c = client.post(f"{API}/ventas/{v['id']}/comprobante", headers=admin, json={"tipo": "BOLETA"}).json()
-    assert Decimal(c["gravada"]) == 0 and Decimal(c["exonerada"]) == 236 and Decimal(c["igv"]) == 0
-    cuerpo = nube.enviados[-1]
-    assert cuerpo["items"][0]["tipo_de_igv"] == 8 and cuerpo["items"][0]["valor_unitario"] == "236.00"
-    assert cuerpo["total_exonerada"] == "236.00" and cuerpo["total_gravada"] == ""
-    assert "AMAZONÍA" in cuerpo["observaciones"]

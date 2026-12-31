@@ -22,12 +22,19 @@ from app.models.empeno import (
     PagoEmpeno,
 )
 from app.models.prestamo import AvalPrestamo, CuotaPrestamo, PagoPrestamo, Prestamo, ProductoPrestamo
-from app.models.notificacion import Comprobante, Notificacion, PlantillaMensaje
-from app.models.empresa import Empresa, Parametro, Sucursal
+from app.models.notificacion import Comprobante, ConfiguracionSunat, Notificacion, PlantillaMensaje
+from app.models.empresa import AjustesDesarrollo, Empresa, Parametro, Sucursal
 from app.models.seguridad import Permiso, Rol, Usuario, rol_permisos, usuario_sucursales
 
+from app.models.soporte import TicketAdjunto, TicketRespuesta, TicketSoporte
+
 __all__ = [
+    "TicketAdjunto",
+    "TicketRespuesta",
+    "TicketSoporte",
+    "AjustesDesarrollo",
     "Comprobante",
+    "ConfiguracionSunat",
     "Notificacion",
     "PlantillaMensaje",
     "Apartado",

@@ -405,6 +405,15 @@ def contrato(prestamo_id: int, db: Session = Depends(get_db), actual: Usuario = 
     return _pdf(pdf.contrato_prestamo(db, p), f"contrato-{p.codigo}.pdf")
 
 
+@router.get("/{prestamo_id}/declaracion-jurada.pdf")
+def declaracion_jurada(prestamo_id: int, db: Session = Depends(get_db),
+                       actual: Usuario = Depends(requiere("prestamos.ver"))):
+    p = _obtener(db, actual, prestamo_id)
+    if p.estado not in ("VIGENTE", "CANCELADO"):
+        raise HTTPException(409, "La declaración jurada se emite con el contrato, al desembolsar")
+    return _pdf(pdf.declaracion_jurada_prestamo(db, p), f"declaracion-jurada-{p.codigo}.pdf")
+
+
 @router.get("/{prestamo_id}/cronograma.pdf")
 def cronograma_pdf(prestamo_id: int, db: Session = Depends(get_db), actual: Usuario = Depends(requiere("prestamos.ver"))):
     p = _obtener(db, actual, prestamo_id)

@@ -14,6 +14,7 @@ from app.api import (
     clientes,
     configuracion,
     dashboard,
+    desarrollo,
     empenos,
     gastos,
     inventario,
@@ -22,6 +23,7 @@ from app.api import (
     productos_prestamo,
     reportes,
     roles,
+    soporte,
     sucursales,
     tiempo_real,
     usuarios,
@@ -62,7 +64,7 @@ app.add_middleware(
 PREFIJO = "/api/v1"
 for modulo in (auth, usuarios, roles, sucursales, configuracion, clientes, auditoria, dashboard, categorias,
                caja, empenos, productos_prestamo, prestamos, inventario, ventas, compras, gastos,
-               notificaciones, comprobantes, reportes, autorizaciones, tiempo_real):
+               notificaciones, comprobantes, reportes, autorizaciones, tiempo_real, desarrollo, soporte):
     app.include_router(modulo.router, prefix=PREFIJO)
 
 

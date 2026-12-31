@@ -40,6 +40,7 @@ class SucursalIn(BaseModel):
     activa: bool = True
     serie_boleta: TextoOpc = Field(default=None, pattern=r"^B[A-Z0-9]{3}$")
     serie_factura: TextoOpc = Field(default=None, pattern=r"^F[A-Z0-9]{3}$")
+    codigo_sunat: str = Field(default="0000", pattern=r"^\d{4}$")  # establecimiento anexo en SUNAT
     exonerada_igv: bool = False
     leyenda_exoneracion: TextoOpc = Field(default=None, max_length=200)
 
@@ -62,6 +63,7 @@ class SucursalOut(Esquema):
     activa: bool
     serie_boleta: str | None
     serie_factura: str | None
+    codigo_sunat: str
     exonerada_igv: bool
     leyenda_exoneracion: str | None
 

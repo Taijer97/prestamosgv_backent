@@ -43,6 +43,9 @@ class Rol(TimestampMixin, Base):
     descripcion: Mapped[str | None] = mapped_column(String(200))
     # Rol de sistema (Administrador): tiene todos los permisos y no se puede editar ni eliminar
     es_sistema: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    # Rol Desarrollador (también de sistema): todos los permisos, incluidos los exclusivos (apartado Desarrollador
+    # y auditoría). Solo otro desarrollador puede asignarlo o administrar a sus usuarios.
+    es_desarrollador: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     permisos: Mapped[list[Permiso]] = relationship(secondary=rol_permisos, lazy="selectin")
@@ -66,6 +69,8 @@ class Usuario(TimestampMixin, Base):
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     debe_cambiar_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     ultimo_acceso: Mapped[datetime | None] = mapped_column(DateTime)
+    # Cuándo terminó (o saltó) el tutorial de bienvenida; None: se le muestra al ingresar
+    tutorial_visto_en: Mapped[datetime | None] = mapped_column(DateTime)
     intentos_fallidos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     bloqueado_hasta: Mapped[datetime | None] = mapped_column(DateTime)
     # Se incrementa al cambiar contraseña o desactivar: invalida los tokens emitidos antes
@@ -84,14 +89,20 @@ class Usuario(TimestampMixin, Base):
     def es_admin(self) -> bool:
         return self.rol.es_sistema
 
+    @property
+    def es_desarrollador(self) -> bool:
+        return self.rol.es_desarrollador
+
     def codigos_permiso(self) -> set[str]:
-        from app.services.catalogo_permisos import todos_los_codigos
+        from app.services.catalogo_permisos import EXCLUSIVOS_DESARROLLADOR, todos_los_codigos
 
         if not self.rol.activo:
             return set()
-        if self.rol.es_sistema:
+        if self.rol.es_desarrollador:
             return todos_los_codigos()
-        return {p.codigo for p in self.rol.permisos}
+        if self.rol.es_sistema:
+            return todos_los_codigos() - EXCLUSIVOS_DESARROLLADOR
+        return {p.codigo for p in self.rol.permisos} - EXCLUSIVOS_DESARROLLADOR
 
     def tiene_permiso(self, codigo: str) -> bool:
         return codigo in self.codigos_permiso()

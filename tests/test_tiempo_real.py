@@ -15,7 +15,7 @@ from app.core.database import get_db
 from app.main import app
 from app.services import almacen
 from app.services.tiempo_real import CANAL
-from tests.conftest import ADMIN, API, PIN_PRUEBA, dni_de, login
+from tests.conftest import ADMIN, API, PIN_PRUEBA, dni_de, login, login_dev
 from tests.test_comercial import CLIENTE, comprar
 
 
@@ -151,7 +151,7 @@ def test_autorizacion_remota_de_supervisor(client, admin):
         ws_ven.__exit__(None, None, None)
         ws_sup.__exit__(None, None, None)
 
-    bitacora = client.get(f"{API}/auditoria", headers=admin, params={"accion": "AUTORIZACION_REMOTA"}).json()
+    bitacora = client.get(f"{API}/auditoria", headers=login_dev(client), params={"accion": "AUTORIZACION_REMOTA"}).json()
     assert bitacora["total"] == 1
 
 

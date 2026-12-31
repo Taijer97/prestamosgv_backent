@@ -1,4 +1,4 @@
-from tests.conftest import API
+from tests.conftest import API, login_dev
 
 CLIENTE = {
     "tipo_documento": "DNI",
@@ -38,7 +38,7 @@ def test_crud_cliente(client, admin):
     r = client.put(f"{API}/clientes/{c['id']}", headers=admin, json=editado)
     assert r.status_code == 200
     assert r.json()["referencias"] == []
-    bit = client.get(f"{API}/auditoria", headers=admin, params={"entidad": "clientes", "accion": "EDITAR"}).json()
+    bit = client.get(f"{API}/auditoria", headers=login_dev(client), params={"entidad": "clientes", "accion": "EDITAR"}).json()
     assert bit["items"][0]["datos_despues"]["telefono"] == "999888777"
     assert "nombres" not in bit["items"][0]["datos_despues"]
 

@@ -208,7 +208,7 @@ def test_pdfs_y_dashboard(client, admin, base):
     p = desembolsado(client, admin, base, tipo_garantia="AVAL", avales=[
         {"numero_documento": "12345678", "nombre": "Pedro Aval"}])
     pago = client.post(f"{API}/prestamos/{p['id']}/pagos", headers=admin, json={"monto": "112.83"}).json()
-    for url in (f"/prestamos/{p['id']}/contrato.pdf", f"/prestamos/{p['id']}/cronograma.pdf",
+    for url in (f"/prestamos/{p['id']}/contrato.pdf", f"/prestamos/{p['id']}/declaracion-jurada.pdf", f"/prestamos/{p['id']}/cronograma.pdf",
                 f"/prestamos/pagos/{pago['id']}/ticket.pdf"):
         r = client.get(f"{API}{url}", headers=admin)
         assert r.status_code == 200, url
@@ -223,3 +223,10 @@ def test_simulador(client, admin):
         "monto": "1000", "tasa_interes_mensual": "5", "numero_cuotas": 12, "frecuencia": "MENSUAL"})
     assert Decimal(r.json()["cuota"]) == Decimal("112.83")
     assert r.json()["cronograma"][0]["fecha_vencimiento"] > str(ahora().date())
+
+
+def test_declaracion_jurada_con_garantia(client, admin, base):
+    p = desembolsado(client, admin, base, tipo_garantia="GARANTIA", descripcion_garantia="Moto Honda 2020 placa AB-123",
+                     valor_garantia="3500", proposito="Capital de trabajo", ingreso_mensual="2500")
+    r = client.get(f"{API}/prestamos/{p['id']}/declaracion-jurada.pdf", headers=admin)
+    assert r.status_code == 200 and r.content.startswith(b"%PDF")

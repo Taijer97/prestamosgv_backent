@@ -54,6 +54,9 @@ RECURSOS_POR_TABLA: dict[str, tuple[str, ...]] = {
     "metodos_pago": ("metodos-pago",),
     "usuarios": ("usuarios",),
     "roles": ("roles",),
+    "ajustes_desarrollo": ("desarrollo",),
+    "tickets_soporte": ("tickets",),
+    "ticket_respuestas": ("tickets",),
 }
 
 _CAMBIOS = "gyv_cambios"

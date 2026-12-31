@@ -134,6 +134,8 @@ class VentaIn(BaseModel):
     metodo_pago: str = "EFECTIVO"
     referencia: TextoOpc = Field(default=None, max_length=60)
     autorizacion: Autorizacion | None = None
+    # Afectación al IGV elegida en la venta; sin valor se usa la de la sede
+    afectacion_igv: Literal["GRAVADO", "EXONERADO"] | None = None
 
 
 class DetalleVentaOut(Esquema):
@@ -183,6 +185,8 @@ class ApartadoIn(BaseModel):
     metodo_pago: str = "EFECTIVO"
     referencia: TextoOpc = Field(default=None, max_length=60)
     autorizacion: Autorizacion | None = None
+    # Afectación al IGV de la venta que se generará; sin valor se usa la de la sede
+    afectacion_igv: Literal["GRAVADO", "EXONERADO"] | None = None
 
 
 class AbonoIn(BaseModel):
@@ -231,6 +235,7 @@ class ApartadoOut(Esquema):
     devuelto: Decimal
     motivo_cancelacion: str | None
     fecha_cierre: datetime | None
+    afectacion_igv: str | None
     detalles: list[DetalleApartadoOut]
     pagos: list[PagoApartadoOut]
     vencido: bool = False

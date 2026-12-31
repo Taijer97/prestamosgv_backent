@@ -26,6 +26,7 @@ NOMBRES_ACCION = {
     "emitir": "Emitir",
     "entrega_voluntaria": "Recibir entregas voluntarias (remate anticipado) de",
     "todas": "Trabajar en todas las sedes y ver el consolidado de",
+    "gestionar": "Habilitar apartados, poner marcadores y publicar avisos: modo",
 }
 
 # modulo -> (nombre visible, acciones)
@@ -49,6 +50,7 @@ MODULOS: dict[str, tuple[str, list[str]]] = {
     "sucursales": ("Sucursales", CRUD + ["todas"]),
     "configuracion": ("Configuración", ["ver", "editar"]),
     "auditoria": ("Auditoría", ["ver"]),
+    "desarrollador": ("Desarrollador", ["gestionar"]),
 }
 
 
@@ -61,6 +63,11 @@ def catalogo() -> list[tuple[str, str, str, str]]:
                 (f"{modulo}.{accion}", modulo, accion, f"{NOMBRES_ACCION.get(accion, accion)} {nombre.lower()}")
             )
     return items
+
+
+# Solo el rol Desarrollador los tiene: no se asignan a otros roles ni los tiene el Administrador
+EXCLUSIVOS_DESARROLLADOR = frozenset({"desarrollador.gestionar", "auditoria.ver"})
+MODULOS_DESARROLLADOR = frozenset(c.split(".")[0] for c in EXCLUSIVOS_DESARROLLADOR)
 
 
 def todos_los_codigos() -> set[str]:

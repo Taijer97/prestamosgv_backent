@@ -3,7 +3,7 @@ uvicorn[standard]==0.37.0
 sqlalchemy==2.0.43
 alembic==1.16.5
 pymysql==1.1.2
-cryptography==46.0.2
+cryptography==51.0.1
 pydantic-settings==2.11.0
 email-validator==2.3.0
 pyjwt==2.10.1
@@ -16,3 +16,5 @@ reportlab==4.4.4
 httpx==0.28.1
 openpyxl==3.1.5
 redis==5.2.1
+lxml==6.2.1
+signxml==5.6.2
